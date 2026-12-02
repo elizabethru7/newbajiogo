@@ -5,6 +5,7 @@ import {
   LuggageCounts,
   LuggageKey,
   ScheduleEvaluation,
+  VehicleType,
 } from "@/types/booking";
 
 export const AIRPORTS: Record<AirportCode, AirportConfig> = {
@@ -208,7 +209,8 @@ export function normalizeQuery(text: string): string {
 
 export function searchPlaces(query: string): PlaceOption[] {
   const q = normalizeQuery(query);
-  if (!q) return PLACES;
+  // Quick-select list excludes GDL unless the user explicitly searches for it
+  if (!q) return PLACES.filter((place) => place.id !== "GDL");
 
   return PLACES.filter((place) => {
     const haystack = normalizeQuery(
@@ -322,6 +324,31 @@ export function formatDuration(minutes: number): string {
   if (h === 0) return `${m} min`;
   if (m === 0) return `${h} h`;
   return `${h} h ${m} min`;
+}
+
+/**
+ * Finds the latest scheduled shuttle slot that still arrives at least
+ * `requiredBufferMinutes` (2h for BJX/QRO/GDL, 3h for MEX) before the flight.
+ */
+export function getBestShuttleSlot(
+  airportCode: AirportCode,
+  flightTime: string
+): string | null {
+  const airport = AIRPORTS[airportCode];
+  if (!flightTime || !flightTime.includes(":")) {
+    return airport.scheduleSlots[0] ?? null;
+  }
+  const flightMin = timeToMinutes(flightTime);
+  const validSlots = airport.scheduleSlots.filter(
+    (slot) =>
+      flightMin - (timeToMinutes(slot) + airport.durationMinutes) >=
+      airport.requiredBufferMinutes
+  );
+  if (validSlots.length > 0) {
+    // Latest safe slot so passenger doesn't wait unnecessarily long
+    return validSlots[validSlots.length - 1];
+  }
+  return null;
 }
 
 export function evaluateSchedule(
@@ -481,6 +508,60 @@ export function evaluateLuggageRecommendation(
   return { shouldRecommendPrivate: false, reason: "" };
 }
 
+export interface VehicleOption {
+  id: VehicleType;
+  label: string;
+  subtitle: string;
+  maxPassengers: number;
+  maxLargeBags: number;
+  surchargeUsd: number;
+}
+
+export const VEHICLE_OPTIONS: VehicleOption[] = [
+  {
+    id: "sedan",
+    label: "Sedán",
+    subtitle: "Cómodo para viajes ligeros",
+    maxPassengers: 2,
+    maxLargeBags: 2,
+    surchargeUsd: 0,
+  },
+  {
+    id: "suv",
+    label: "SUV",
+    subtitle: "Mayor amplitud y equipaje",
+    maxPassengers: 4,
+    maxLargeBags: 4,
+    surchargeUsd: 35,
+  },
+  {
+    id: "van",
+    label: "Van",
+    subtitle: "Ideal para grupos y familias",
+    maxPassengers: 8,
+    maxLargeBags: 8,
+    surchargeUsd: 70,
+  },
+];
+
+export function getVehicleOption(vehicleType?: VehicleType): VehicleOption {
+  return (
+    VEHICLE_OPTIONS.find((v) => v.id === vehicleType) ?? VEHICLE_OPTIONS[0]
+  );
+}
+
+export function getRecommendedVehicle(
+  totalPassengers: number,
+  luggage: LuggageCounts
+): VehicleType {
+  const largeBags = luggage.checked + luggage.oversized;
+  if (totalPassengers > 4 || largeBags > 4) return "van";
+  if (totalPassengers > 2 || largeBags > 2 || luggage.oversized >= 1) {
+    return "suv";
+  }
+  return "sedan";
+}
+
 export interface FareBreakdown {
   baseUsd: number;
   luggageExtraUsd: number;
@@ -494,16 +575,13 @@ export function calculateFare(booking: BookingState): FareBreakdown {
   const luggageExtraUsd = booking.luggage.oversized * 15;
 
   if (booking.serviceType === "private" || !airport.supportsShared) {
-    const vanSurcharge = payingPassengers > 4 ? 45 : 0;
-    const baseUsd = airport.privatePriceUsd + vanSurcharge;
+    const vehicle = getVehicleOption(booking.vehicleType);
+    const baseUsd = airport.privatePriceUsd + vehicle.surchargeUsd;
     return {
       baseUsd,
       luggageExtraUsd,
       totalUsd: baseUsd + luggageExtraUsd,
-      note:
-        payingPassengers > 4
-          ? "Tarifa por vehículo privado (Van hasta 8 pasajeros)"
-          : "Tarifa por vehículo privado (Sedán / SUV hasta 4 pasajeros)",
+      note: `Vehículo privado · ${vehicle.label} (hasta ${vehicle.maxPassengers} pasajeros)`,
     };
   }
 

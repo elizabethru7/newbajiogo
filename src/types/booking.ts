@@ -4,6 +4,8 @@ export type TripDirection = "to_airport" | "from_airport";
 
 export type ServiceType = "shared" | "private";
 
+export type VehicleType = "sedan" | "suv" | "van";
+
 export type PaymentMethod = "card" | "cash";
 
 export type LuggageKey = "personal" | "carryOn" | "checked" | "oversized";
@@ -46,6 +48,7 @@ export interface BookingState {
   direction: TripDirection;
   airport: AirportCode;
   serviceType: ServiceType;
+  vehicleType: VehicleType;
   firstName: string;
   lastName: string;
   phone: string;

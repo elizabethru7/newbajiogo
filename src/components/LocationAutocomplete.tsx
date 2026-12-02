@@ -194,7 +194,7 @@ export function LocationAutocomplete({
                 aeropuertos:
               </p>
               <div className="mt-2.5 space-y-1">
-                {PLACES.map((place) => (
+                {PLACES.filter((place) => place.id !== "GDL").map((place) => (
                   <button
                     key={place.id}
                     type="button"

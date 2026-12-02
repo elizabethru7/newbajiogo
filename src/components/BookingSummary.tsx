@@ -14,6 +14,7 @@ import {
   AIRPORTS,
   calculateFare,
   evaluateSchedule,
+  getVehicleOption,
 } from "@/data/shuttleConfig";
 import { BookingState } from "@/types/booking";
 
@@ -81,7 +82,9 @@ export function BookingSummary({
           </div>
         </div>
         <span className="rounded-md bg-brand-tint px-2.5 py-1 text-xs font-semibold text-brand">
-          {booking.serviceType === "private" ? "Privado" : "Compartido"}
+          {booking.serviceType === "private" || !airport.supportsShared
+            ? `Privado · ${getVehicleOption(booking.vehicleType).label}`
+            : "Compartido"}
         </span>
       </div>
 

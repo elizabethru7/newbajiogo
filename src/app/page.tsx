@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Banknote,
-  Calendar,
   Car,
   Check,
   CheckCircle2,
@@ -23,10 +22,13 @@ import {
   Users,
 } from "lucide-react";
 import { BookingSummary } from "@/components/BookingSummary";
+import { DatePicker } from "@/components/DatePicker";
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { LuggageSelector } from "@/components/LuggageSelector";
 import { Navbar } from "@/components/Navbar";
 import { SchedulePicker } from "@/components/SchedulePicker";
+import { TimePicker } from "@/components/TimePicker";
+import { VehicleSelector } from "@/components/VehicleSelector";
 import { useAuth } from "@/context/AuthContext";
 import {
   AIRLINES,
@@ -35,6 +37,9 @@ import {
   PlaceOption,
   calculateFare,
   evaluateSchedule,
+  getBestShuttleSlot,
+  getRecommendedVehicle,
+  getVehicleOption,
   resolvePlaceFromText,
 } from "@/data/shuttleConfig";
 import {
@@ -43,6 +48,7 @@ import {
   PaymentMethod,
   SavedReservation,
   ServiceType,
+  VehicleType,
 } from "@/types/booking";
 
 const SMA_PLACE = PLACES.find((p) => p.id === "SMA")!;
@@ -51,6 +57,7 @@ const INITIAL_BOOKING: BookingState = {
   direction: "to_airport",
   airport: "BJX",
   serviceType: "shared",
+  vehicleType: "sedan",
   firstName: "",
   lastName: "",
   phone: "",
@@ -123,13 +130,20 @@ export default function HomePage() {
     direction: "to_airport" | "from_airport"
   ) {
     const cfg = AIRPORTS[airportCode];
-    setBooking((prev) => ({
-      ...prev,
-      airport: airportCode,
-      direction,
-      serviceType: cfg.supportsShared ? prev.serviceType : "private",
-      shuttleTime: cfg.scheduleSlots[2] || cfg.scheduleSlots[0],
-    }));
+    setBooking((prev) => {
+      const nextShuttleTime =
+        direction === "from_airport"
+          ? prev.flightTime || "12:00"
+          : (getBestShuttleSlot(airportCode, prev.flightTime) ??
+            cfg.scheduleSlots[0]);
+      return {
+        ...prev,
+        airport: airportCode,
+        direction,
+        serviceType: cfg.supportsShared ? prev.serviceType : "private",
+        shuttleTime: nextShuttleTime,
+      };
+    });
   }
 
   function handleSelectOrigin(place: PlaceOption) {
@@ -172,10 +186,20 @@ export default function HomePage() {
     const prevDest = destinationText;
     setOriginText(prevDest);
     setDestinationText(prevOrigin);
-    setBooking((prev) => ({
-      ...prev,
-      direction: prev.direction === "to_airport" ? "from_airport" : "to_airport",
-    }));
+    setBooking((prev) => {
+      const nextDir =
+        prev.direction === "to_airport" ? "from_airport" : "to_airport";
+      const nextShuttleTime =
+        nextDir === "from_airport"
+          ? prev.flightTime || "12:00"
+          : (getBestShuttleSlot(prev.airport, prev.flightTime) ??
+            AIRPORTS[prev.airport].scheduleSlots[0]);
+      return {
+        ...prev,
+        direction: nextDir,
+        shuttleTime: nextShuttleTime,
+      };
+    });
   }
 
   function updatePassenger(
@@ -185,7 +209,13 @@ export default function HomePage() {
     setBooking((prev) => {
       const min = field === "adults" ? 1 : 0;
       const next = Math.max(min, Math.min(10, prev[field] + delta));
-      return { ...prev, [field]: next };
+      const updated = { ...prev, [field]: next };
+      const nextTotal = updated.adults + updated.minors + updated.infants;
+      const currentVehicle = getVehicleOption(updated.vehicleType);
+      if (nextTotal > currentVehicle.maxPassengers) {
+        updated.vehicleType = getRecommendedVehicle(nextTotal, updated.luggage);
+      }
+      return updated;
     });
   }
 
@@ -208,7 +238,7 @@ export default function HomePage() {
       applyRoute(originMatch.id as AirportCode, "from_airport");
     } else {
       setSearchError(
-        "Escribe o elige un destino válido (ej. Aeropuerto del Bajío, Querétaro, CDMX / Estado de México o Guadalajara)."
+        "Escribe o elige un destino válido (ej. Aeropuerto del Bajío, Querétaro o CDMX / Estado de México)."
       );
       return;
     }
@@ -233,6 +263,17 @@ export default function HomePage() {
   }
 
   const totalPassengers = booking.adults + booking.minors + booking.infants;
+  const passengerSummary = (() => {
+    const parts: string[] = [];
+    parts.push(`${booking.adults} ${booking.adults === 1 ? "adulto" : "adultos"}`);
+    if (booking.minors > 0) {
+      parts.push(`${booking.minors} ${booking.minors === 1 ? "niño" : "niños"}`);
+    }
+    if (booking.infants > 0) {
+      parts.push(`${booking.infants} ${booking.infants === 1 ? "bebé" : "bebés"}`);
+    }
+    return parts.join(", ");
+  })();
   const fare = calculateFare(booking);
   const scheduleEval = booking.shuttleTime
     ? evaluateSchedule(
@@ -308,7 +349,7 @@ export default function HomePage() {
           onSubmit={handleSearchSubmit}
           className="rounded-2xl border border-border bg-surface p-4 shadow-lg sm:p-6"
         >
-          {/* Top Bar inside Widget: Prominent Service Mode Buttons (No Prices) + Passenger Popover */}
+          {/* Top Bar inside Widget: Prominent Service Mode Buttons (No Prices) */}
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
             <div
               role="group"
@@ -345,40 +386,145 @@ export default function HomePage() {
                 <span>Traslado Privado</span>
               </button>
             </div>
+          </div>
 
-            {/* Passenger Popover */}
-            <div className="relative" ref={popoverRef}>
+          {/* Vehicle Type Picker inside Search Bar when Private is chosen (No Prices before search) */}
+          {booking.serviceType === "private" && (
+            <div className="mb-4 border-b border-border pb-4">
+              <VehicleSelector
+                airport={booking.airport}
+                selected={booking.vehicleType}
+                totalPassengers={totalPassengers}
+                luggage={booking.luggage}
+                showPrice={false}
+                onChange={(vehicleType: VehicleType) =>
+                  setBooking((prev) => ({ ...prev, vehicleType }))
+                }
+              />
+            </div>
+          )}
+
+          {/* Search Inputs Row with Free-Text Autocomplete + Passengers next to Search */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            {/* Origin + Swap + Destination */}
+            <div className="relative grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:col-span-4">
+              <LocationAutocomplete
+                label="Desde"
+                placeholder="Ej. San Miguel, Bajío..."
+                value={originText}
+                selectedKind={originKind}
+                onChangeText={(text) => {
+                  setOriginText(text);
+                  setSearchError("");
+                }}
+                onSelectPlace={handleSelectOrigin}
+              />
+
+              <button
+                type="button"
+                onClick={handleSwapDirection}
+                title="Invertir origen y destino"
+                aria-label="Invertir origen y destino"
+                className="absolute left-1/2 top-1/2 z-10 hidden h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-surface text-brand shadow-xs transition-colors duration-150 hover:border-brand hover:bg-brand-tint sm:flex"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+              </button>
+
+              <LocationAutocomplete
+                label="Hacia"
+                placeholder="Ej. Bajío, QRO, CDMX..."
+                value={destinationText}
+                selectedKind={destKind}
+                onChangeText={(text) => {
+                  setDestinationText(text);
+                  setSearchError("");
+                }}
+                onSelectPlace={handleSelectDestination}
+                extraLeftPadding
+              />
+            </div>
+
+            {/* Custom Professional Date Picker */}
+            <div className="lg:col-span-2">
+              <DatePicker
+                label="Fecha"
+                value={booking.travelDate}
+                onChange={(iso) => setBooking({ ...booking, travelDate: iso })}
+              />
+            </div>
+
+            {/* Custom Direct Time Input */}
+            <div className="lg:col-span-2">
+              <TimePicker
+                label={
+                  booking.direction === "to_airport"
+                    ? "Salida de vuelo"
+                    : "Llegada de vuelo"
+                }
+                value={booking.flightTime}
+                onChange={(time) =>
+                  setBooking((prev) => {
+                    const nextShuttle =
+                      prev.direction === "from_airport"
+                        ? time
+                        : (getBestShuttleSlot(prev.airport, time) ??
+                          prev.shuttleTime);
+                    return {
+                      ...prev,
+                      flightTime: time,
+                      shuttleTime: nextShuttle,
+                    };
+                  })
+                }
+              />
+            </div>
+
+            {/* Passengers Popover (Next to Search Button) */}
+            <div className="relative lg:col-span-2" ref={popoverRef}>
               <button
                 type="button"
                 onClick={() => setPaxPopoverOpen((o) => !o)}
                 aria-expanded={paxPopoverOpen}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition-colors duration-150 hover:border-border-hover hover:bg-canvas"
+                aria-haspopup="dialog"
+                className={`flex h-full w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150 ${
+                  paxPopoverOpen
+                    ? "border-brand bg-surface ring-2 ring-brand/12"
+                    : "border-border bg-canvas hover:border-border-hover"
+                }`}
               >
-                <Users className="h-3.5 w-3.5 text-brand" />
-                <span>
-                  {totalPassengers}{" "}
-                  {totalPassengers === 1 ? "pasajero" : "pasajeros"}
-                </span>
+                <Users className="h-4 w-4 shrink-0 text-brand" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-medium text-ink-muted">
+                    Pasajeros
+                  </p>
+                  <p className="truncate text-sm font-semibold text-ink">
+                    {passengerSummary}
+                  </p>
+                </div>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-150 ${
+                  className={`h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150 ${
                     paxPopoverOpen ? "rotate-180" : ""
                   }`}
                 />
               </button>
 
               {paxPopoverOpen && (
-                <div className="absolute right-0 top-11 z-40 w-72 rounded-xl border border-border bg-surface p-4 shadow-xl">
+                <div
+                  role="dialog"
+                  aria-label="Seleccionar pasajeros"
+                  className="absolute right-0 top-[calc(100%+6px)] z-40 w-72 rounded-2xl border border-border bg-surface p-4 shadow-xl"
+                >
                   <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                    Número de pasajeros
+                    Pasajeros
                   </p>
                   <div className="divide-y divide-border">
                     {(
                       [
                         { key: "adults", label: "Adultos", sub: "12+ años" },
-                        { key: "minors", label: "Menores", sub: "3–11 años" },
+                        { key: "minors", label: "Niños", sub: "3–11 años" },
                         {
                           key: "infants",
-                          label: "Infantes",
+                          label: "Bebés",
                           sub: "0–2 años · Sin costo",
                         },
                       ] as const
@@ -425,89 +571,12 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => setPaxPopoverOpen(false)}
-                    className="mt-4 h-9 w-full rounded-lg bg-brand text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover"
+                    className="mt-4 h-9 w-full rounded-xl bg-brand text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover"
                   >
                     Aplicar
                   </button>
                 </div>
               )}
-            </div>
-          </div>
-
-          {/* Search Inputs Row with Free-Text Autocomplete */}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-            {/* Origin + Swap + Destination */}
-            <div className="relative grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:col-span-5">
-              <LocationAutocomplete
-                label="Desde"
-                placeholder="Ej. San Miguel, Bajío, CDMX..."
-                value={originText}
-                selectedKind={originKind}
-                onChangeText={(text) => {
-                  setOriginText(text);
-                  setSearchError("");
-                }}
-                onSelectPlace={handleSelectOrigin}
-              />
-
-              <button
-                type="button"
-                onClick={handleSwapDirection}
-                title="Invertir origen y destino"
-                aria-label="Invertir origen y destino"
-                className="absolute left-1/2 top-1/2 z-10 hidden h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-surface text-brand shadow-xs transition-colors duration-150 hover:border-brand hover:bg-brand-tint sm:flex"
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5" />
-              </button>
-
-              <LocationAutocomplete
-                label="Hacia"
-                placeholder="Ej. Aeropuerto del Bajío, EdoMex..."
-                value={destinationText}
-                selectedKind={destKind}
-                onChangeText={(text) => {
-                  setDestinationText(text);
-                  setSearchError("");
-                }}
-                onSelectPlace={handleSelectDestination}
-                extraLeftPadding
-              />
-            </div>
-
-            {/* Date */}
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-canvas px-3.5 py-2.5 transition-colors duration-150 hover:border-border-hover lg:col-span-3">
-              <Calendar className="h-4 w-4 shrink-0 text-brand" />
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium text-ink-muted">Fecha</p>
-                <input
-                  type="date"
-                  value={booking.travelDate}
-                  onChange={(e) =>
-                    setBooking({ ...booking, travelDate: e.target.value })
-                  }
-                  className="w-full bg-transparent text-sm font-semibold text-ink outline-none tabular-nums"
-                />
-              </div>
-            </div>
-
-            {/* Flight Departure / Arrival Time */}
-            <div className="flex items-center gap-3 rounded-xl border border-border bg-canvas px-3.5 py-2.5 transition-colors duration-150 hover:border-border-hover lg:col-span-2">
-              <Clock className="h-4 w-4 shrink-0 text-brand" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[11px] font-medium text-ink-muted">
-                  {booking.direction === "to_airport"
-                    ? "Salida vuelo"
-                    : "Llegada vuelo"}
-                </p>
-                <input
-                  type="time"
-                  value={booking.flightTime}
-                  onChange={(e) =>
-                    setBooking({ ...booking, flightTime: e.target.value })
-                  }
-                  className="w-full bg-transparent text-sm font-semibold text-ink outline-none tabular-nums"
-                />
-              </div>
             </div>
 
             {/* Solid Primary Search Button */}
@@ -532,7 +601,7 @@ export default function HomePage() {
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-success" />
-              Margen automático: 2 h antes en BJX, QRO y GDL · 3 h antes en MEX
+              Margen automático: 2 h antes en BJX y QRO · 3 h antes en MEX
             </span>
             <button
               type="button"
@@ -585,7 +654,7 @@ export default function HomePage() {
                 <dt className="text-ink-muted">Servicio</dt>
                 <dd className="font-semibold text-ink">
                   {confirmedReservation.serviceType === "private"
-                    ? "Traslado Privado"
+                    ? `Traslado Privado · ${getVehicleOption(confirmedReservation.vehicleType).label}`
                     : "Shuttle Compartido"}
                 </dd>
               </div>
@@ -689,17 +758,35 @@ export default function HomePage() {
               {/* LEFT PANE */}
               <div className="lg:col-span-8">
                 {stage === "schedules" ? (
-                  <SchedulePicker
-                    booking={booking}
-                    onSelectOption={(slot, serviceType: ServiceType) =>
-                      setBooking((prev) => ({
-                        ...prev,
-                        shuttleTime: slot,
-                        serviceType,
-                      }))
-                    }
-                    onProceed={goToCheckout}
-                  />
+                  <div className="space-y-5">
+                    {(booking.serviceType === "private" ||
+                      !AIRPORTS[booking.airport].supportsShared) && (
+                      <section className="rounded-2xl border border-border bg-surface p-5">
+                        <VehicleSelector
+                          airport={booking.airport}
+                          selected={booking.vehicleType}
+                          totalPassengers={totalPassengers}
+                          luggage={booking.luggage}
+                          showPrice
+                          onChange={(vehicleType: VehicleType) =>
+                            setBooking((prev) => ({ ...prev, vehicleType }))
+                          }
+                        />
+                      </section>
+                    )}
+
+                    <SchedulePicker
+                      booking={booking}
+                      onSelectOption={(slot, serviceType: ServiceType) =>
+                        setBooking((prev) => ({
+                          ...prev,
+                          shuttleTime: slot,
+                          serviceType,
+                        }))
+                      }
+                      onProceed={goToCheckout}
+                    />
+                  </div>
                 ) : (
                   <div className="space-y-6">
                     <button
@@ -710,6 +797,23 @@ export default function HomePage() {
                       <ArrowLeft className="h-4 w-4" />
                       <span>Volver a horarios ({booking.shuttleTime})</span>
                     </button>
+
+                    {/* Vehicle Selector in Checkout when Private */}
+                    {(booking.serviceType === "private" ||
+                      !AIRPORTS[booking.airport].supportsShared) && (
+                      <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6">
+                        <VehicleSelector
+                          airport={booking.airport}
+                          selected={booking.vehicleType}
+                          totalPassengers={totalPassengers}
+                          luggage={booking.luggage}
+                          showPrice
+                          onChange={(vehicleType: VehicleType) =>
+                            setBooking((prev) => ({ ...prev, vehicleType }))
+                          }
+                        />
+                      </section>
+                    )}
 
                     {/* Luggage Card */}
                     <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6">
@@ -730,7 +834,14 @@ export default function HomePage() {
                           setBooking({ ...booking, luggage: next })
                         }
                         onSwitchToPrivate={() =>
-                          setBooking({ ...booking, serviceType: "private" })
+                          setBooking((prev) => ({
+                            ...prev,
+                            serviceType: "private",
+                            vehicleType: getRecommendedVehicle(
+                              totalPassengers,
+                              prev.luggage
+                            ),
+                          }))
                         }
                       />
                     </section>

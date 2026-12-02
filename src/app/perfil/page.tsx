@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/context/AuthContext";
-import { AIRPORTS } from "@/data/shuttleConfig";
+import { AIRPORTS, getVehicleOption } from "@/data/shuttleConfig";
 
 export default function ProfilePage() {
   const {
@@ -341,7 +341,7 @@ export default function ProfilePage() {
                             </span>
                             <span className="rounded-md bg-brand-tint px-2 py-0.5 text-[11px] font-semibold text-brand">
                               {res.serviceType === "private"
-                                ? "Traslado Privado"
+                                ? `Privado · ${getVehicleOption(res.vehicleType).label}`
                                 : "Shuttle Compartido"}
                             </span>
                           </div>
