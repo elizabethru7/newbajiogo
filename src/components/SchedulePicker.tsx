@@ -7,6 +7,7 @@ import {
   Car,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   PlaneLanding,
   ShieldAlert,
@@ -34,7 +35,7 @@ export function SchedulePicker({
   onSelectOption,
   onProceed,
 }: SchedulePickerProps) {
-  const [onlySafe, setOnlySafe] = useState(false);
+  const [showAllSlots, setShowAllSlots] = useState(false);
   const [serviceFilter, setServiceFilter] = useState<
     "all" | "shared" | "private"
   >("all");
@@ -206,7 +207,7 @@ export function SchedulePicker({
   }
 
   // ==========================================================
-  // CASE A: SAN MIGUEL -> AIRPORT (FIXED DEPARTURES + SMART RECOMMENDATION)
+  // CASE A: SAN MIGUEL -> AIRPORT (RECOMMENDED HIGHLIGHTED + 1 BEFORE + 1 AFTER)
   // ==========================================================
   const evaluation = booking.shuttleTime
     ? evaluateSchedule(
@@ -218,12 +219,10 @@ export function SchedulePicker({
     : null;
   const requiredHours = config.requiredBufferMinutes / 60;
   const bestSlot = getBestShuttleSlot(booking.airport, booking.flightTime);
-  const bestArrival = bestSlot
-    ? minutesToTime(timeToMinutes(bestSlot) + config.durationMinutes)
-    : null;
 
-  const evaluatedSlots = config.scheduleSlots.map((slot) => ({
+  const allEvaluatedSlots = config.scheduleSlots.map((slot, index) => ({
     slot,
+    index,
     arrival: minutesToTime(timeToMinutes(slot) + config.durationMinutes),
     evalData: evaluateSchedule(
       booking.airport,
@@ -233,9 +232,18 @@ export function SchedulePicker({
     ),
   }));
 
-  const visibleSlots = onlySafe
-    ? evaluatedSlots.filter((item) => item.evalData.level === "optimal")
-    : evaluatedSlots;
+  // Anchor index for the focused 3-slot window: [previous, recommended, next]
+  const bestIdx = bestSlot
+    ? config.scheduleSlots.indexOf(bestSlot)
+    : 0;
+  const windowStart = Math.max(0, bestIdx - 1);
+  const windowEnd = Math.min(config.scheduleSlots.length - 1, bestIdx + 1);
+
+  const visibleSlots = showAllSlots
+    ? allEvaluatedSlots
+    : allEvaluatedSlots.slice(windowStart, windowEnd + 1);
+
+  const hasMoreSlots = allEvaluatedSlots.length > visibleSlots.length;
 
   const showShared =
     config.supportsShared &&
@@ -247,38 +255,8 @@ export function SchedulePicker({
 
   return (
     <div className="space-y-4">
-      {/* Smart Automatic Recommendation Card for Going to Airport */}
-      {bestSlot && bestArrival ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-brand/25 bg-brand-tint p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand text-white">
-              <Clock className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-brand">
-                Salida recomendada para tu vuelo de las {booking.flightTime}:{" "}
-                <span className="tabular-nums">{bestSlot}</span>
-              </p>
-              <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
-                Saliendo a las <strong>{bestSlot}</strong> llegarás aprox. a las{" "}
-                <strong>{bestArrival.formatted}</strong> a {config.code},
-                cumpliendo el mínimo de <strong>{requiredHours} horas</strong>{" "}
-                antes de tu vuelo.
-              </p>
-            </div>
-          </div>
-
-          {booking.shuttleTime !== bestSlot && (
-            <button
-              type="button"
-              onClick={() => onSelectOption(bestSlot, booking.serviceType)}
-              className="h-9 shrink-0 rounded-lg bg-brand px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover"
-            >
-              Usar {bestSlot}
-            </button>
-          )}
-        </div>
-      ) : (
+      {/* Warning when flight is too early for any shared slot */}
+      {!bestSlot && (
         <div className="flex flex-col gap-3 rounded-xl border border-warn-border bg-warn-bg p-4 text-warn sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
@@ -297,7 +275,7 @@ export function SchedulePicker({
         </div>
       )}
 
-      {/* Contextual Alert if user explicitly picks a tight or risky slot */}
+      {/* Contextual Alert if user selects a tight or risky slot */}
       {evaluation &&
         (evaluation.level === "warning" || evaluation.level === "critical") && (
           <div
@@ -339,11 +317,13 @@ export function SchedulePicker({
           </div>
         )}
 
-      {/* Toolbar: Route count, Service Filter & Safe Filter */}
+      {/* Clean Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-base font-bold text-ink">
-            Salidas programadas ({visibleSlots.length})
+            {showAllSlots
+              ? `Todas las salidas (${visibleSlots.length})`
+              : "Salidas sugeridas para tu vuelo"}
           </h2>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-ink-secondary">
             <Clock className="h-3.5 w-3.5 text-brand" />
@@ -351,100 +331,81 @@ export function SchedulePicker({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {config.supportsShared && (
-            <div
-              role="group"
-              aria-label="Filtrar modalidad"
-              className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-xs font-semibold"
-            >
-              {(
-                [
-                  { id: "all", label: "Todas" },
-                  { id: "shared", label: "Compartido" },
-                  { id: "private", label: "Privado" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setServiceFilter(tab.id)}
-                  className={`rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                    serviceFilter === tab.id
-                      ? "bg-brand text-white"
-                      : "text-ink-secondary hover:bg-canvas hover:text-ink"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          )}
-
+        {config.supportsShared && (
           <div
             role="group"
-            aria-label="Filtrar horarios"
+            aria-label="Filtrar modalidad"
             className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-xs font-semibold"
           >
-            <button
-              type="button"
-              onClick={() => setOnlySafe(false)}
-              className={`rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                !onlySafe
-                  ? "bg-brand text-white"
-                  : "text-ink-secondary hover:bg-canvas hover:text-ink"
-              }`}
-            >
-              Todos
-            </button>
-            <button
-              type="button"
-              onClick={() => setOnlySafe(true)}
-              className={`rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                onlySafe
-                  ? "bg-brand text-white"
-                  : "text-ink-secondary hover:bg-canvas hover:text-ink"
-              }`}
-            >
-              Solo seguros
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Scheduled Departures List */}
-      {visibleSlots.length === 0 ? (
-        <div className="rounded-xl border border-border bg-surface p-8 text-center">
-          <p className="text-sm font-semibold text-ink">
-            No hay salidas que cumplan el margen de {requiredHours} h para la
-            hora de vuelo ingresada.
-          </p>
-          <p className="mt-1 text-xs text-ink-muted">
-            Ajusta la hora de tu vuelo o revisa todos los horarios disponibles.
-          </p>
-          <button
-            type="button"
-            onClick={() => setOnlySafe(false)}
-            className="mt-4 h-9 rounded-lg border border-border bg-surface px-4 text-xs font-semibold text-ink transition-colors duration-150 hover:border-border-hover hover:bg-canvas"
-          >
-            Mostrar todos los horarios
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {visibleSlots.map(({ slot, arrival, evalData }) => {
-            const isSlotSelected = booking.shuttleTime === slot;
-            const isRecommended = slot === bestSlot;
-
-            return (
-              <article
-                key={slot}
-                className={`rounded-xl border p-4 transition-colors duration-150 sm:p-5 ${
-                  isSlotSelected
-                    ? "border-brand bg-brand-tint/45 ring-1 ring-brand"
-                    : "border-border bg-surface hover:border-border-hover"
+            {(
+              [
+                { id: "all", label: "Todas" },
+                { id: "shared", label: "Compartido" },
+                { id: "private", label: "Privado" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setServiceFilter(tab.id)}
+                className={`rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
+                  serviceFilter === tab.id
+                    ? "bg-brand text-white"
+                    : "text-ink-secondary hover:bg-canvas hover:text-ink"
                 }`}
               >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Focused Schedule Cards: Previous, Highlighted Recommended, Next */}
+      <div className="space-y-3">
+        {visibleSlots.map(({ slot, index, arrival, evalData }) => {
+          const isSlotSelected = booking.shuttleTime === slot;
+          const isRecommended = slot === bestSlot;
+          const positionTag =
+            !showAllSlots && bestSlot
+              ? index < bestIdx
+                ? "Opción anterior"
+                : index > bestIdx
+                  ? "Opción posterior"
+                  : null
+              : null;
+
+          return (
+            <article
+              key={slot}
+              className={`overflow-hidden rounded-xl border transition-colors duration-150 ${
+                isRecommended
+                  ? "border-brand bg-brand-tint/60 shadow-sm ring-2 ring-brand/25"
+                  : isSlotSelected
+                    ? "border-brand bg-brand-tint/35 ring-1 ring-brand"
+                    : "border-border bg-surface hover:border-border-hover"
+              }`}
+            >
+              {/* Solid Highlight Ribbon for Recommended Option */}
+              {isRecommended && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-brand px-4 py-2 text-xs font-semibold text-white sm:px-5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Recomendado para tu vuelo de las {booking.flightTime}
+                  </span>
+                  <span className="text-[11px] font-medium text-white/80">
+                    Mejor margen ({requiredHours} h mínimo en {config.code})
+                  </span>
+                </div>
+              )}
+
+              <div className="p-4 sm:p-5">
+                {positionTag && (
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                    {positionTag}
+                  </p>
+                )}
+
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   {/* Left: Times & Status */}
                   <div className="flex flex-1 flex-col gap-3">
@@ -489,11 +450,6 @@ export function SchedulePicker({
 
                     {/* Status Feedback */}
                     <div className="flex flex-wrap items-center gap-2">
-                      {isRecommended && (
-                        <span className="rounded-md bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
-                          Recomendado
-                        </span>
-                      )}
                       {evalData.level === "optimal" && (
                         <span className="inline-flex items-center gap-1.5 rounded-md border border-success-border bg-success-bg px-2.5 py-0.5 text-[11px] font-semibold text-success">
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -617,9 +573,31 @@ export function SchedulePicker({
                     </button>
                   </div>
                 )}
-              </article>
-            );
-          })}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {/* Subtle expand/collapse toggle for the rest of the day */}
+      {(hasMoreSlots || showAllSlots) && (
+        <div className="pt-1 text-center">
+          <button
+            type="button"
+            onClick={() => setShowAllSlots((prev) => !prev)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-4 text-xs font-semibold text-ink-secondary transition-colors duration-150 hover:border-border-hover hover:bg-canvas hover:text-ink"
+          >
+            <span>
+              {showAllSlots
+                ? "Ver solo las salidas sugeridas"
+                : `Ver todos los horarios del día (${allEvaluatedSlots.length})`}
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                showAllSlots ? "rotate-180" : ""
+              }`}
+            />
+          </button>
         </div>
       )}
     </div>
