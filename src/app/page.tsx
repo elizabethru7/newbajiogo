@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   Banknote,
   Car,
   Check,
@@ -48,12 +49,14 @@ import {
   PaymentMethod,
   SavedReservation,
   ServiceType,
+  TripMode,
   VehicleType,
 } from "@/types/booking";
 
 const SMA_PLACE = PLACES.find((p) => p.id === "SMA")!;
 
 const INITIAL_BOOKING: BookingState = {
+  tripMode: "one_way",
   direction: "to_airport",
   airport: "BJX",
   serviceType: "shared",
@@ -75,6 +78,11 @@ const INITIAL_BOOKING: BookingState = {
   flightNumber: "",
   flightTime: "12:00",
   shuttleTime: "08:30",
+  returnDate: "",
+  returnAirline: "",
+  returnFlightNumber: "",
+  returnFlightTime: "15:00",
+  returnShuttleTime: "15:00",
   paymentMethod: "card",
   pickupAddress: "",
 };
@@ -97,8 +105,20 @@ export default function HomePage() {
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const today = new Date().toISOString().split("T")[0];
-    setBooking((prev) => ({ ...prev, travelDate: prev.travelDate || today }));
+    const now = new Date();
+    const today = now.toISOString().split("T")[0];
+    const ret = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 3
+    )
+      .toISOString()
+      .split("T")[0];
+    setBooking((prev) => ({
+      ...prev,
+      travelDate: prev.travelDate || today,
+      returnDate: prev.returnDate || ret,
+    }));
   }, []);
 
   useEffect(() => {
@@ -125,25 +145,37 @@ export default function HomePage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  function computeLegShuttle(
+    airportCode: AirportCode,
+    dir: "to_airport" | "from_airport",
+    flightTime: string
+  ): string {
+    const cfg = AIRPORTS[airportCode];
+    if (dir === "from_airport") {
+      return flightTime || "12:00";
+    }
+    return getBestShuttleSlot(airportCode, flightTime) ?? cfg.scheduleSlots[0];
+  }
+
   function applyRoute(
     airportCode: AirportCode,
     direction: "to_airport" | "from_airport"
   ) {
     const cfg = AIRPORTS[airportCode];
-    setBooking((prev) => {
-      const nextShuttleTime =
-        direction === "from_airport"
-          ? prev.flightTime || "12:00"
-          : (getBestShuttleSlot(airportCode, prev.flightTime) ??
-            cfg.scheduleSlots[0]);
-      return {
-        ...prev,
-        airport: airportCode,
-        direction,
-        serviceType: cfg.supportsShared ? prev.serviceType : "private",
-        shuttleTime: nextShuttleTime,
-      };
-    });
+    const returnDir =
+      direction === "to_airport" ? "from_airport" : "to_airport";
+    setBooking((prev) => ({
+      ...prev,
+      airport: airportCode,
+      direction,
+      serviceType: cfg.supportsShared ? prev.serviceType : "private",
+      shuttleTime: computeLegShuttle(airportCode, direction, prev.flightTime),
+      returnShuttleTime: computeLegShuttle(
+        airportCode,
+        returnDir,
+        prev.returnFlightTime
+      ),
+    }));
   }
 
   function handleSelectOrigin(place: PlaceOption) {
@@ -189,15 +221,17 @@ export default function HomePage() {
     setBooking((prev) => {
       const nextDir =
         prev.direction === "to_airport" ? "from_airport" : "to_airport";
-      const nextShuttleTime =
-        nextDir === "from_airport"
-          ? prev.flightTime || "12:00"
-          : (getBestShuttleSlot(prev.airport, prev.flightTime) ??
-            AIRPORTS[prev.airport].scheduleSlots[0]);
+      const nextReturnDir =
+        nextDir === "to_airport" ? "from_airport" : "to_airport";
       return {
         ...prev,
         direction: nextDir,
-        shuttleTime: nextShuttleTime,
+        shuttleTime: computeLegShuttle(prev.airport, nextDir, prev.flightTime),
+        returnShuttleTime: computeLegShuttle(
+          prev.airport,
+          nextReturnDir,
+          prev.returnFlightTime
+        ),
       };
     });
   }
@@ -243,6 +277,18 @@ export default function HomePage() {
       return;
     }
 
+    if (
+      booking.tripMode === "round_trip" &&
+      booking.returnDate &&
+      booking.travelDate &&
+      booking.returnDate < booking.travelDate
+    ) {
+      setSearchError(
+        "La fecha de regreso no puede ser anterior a la fecha de ida."
+      );
+      return;
+    }
+
     setHasSearched(true);
     setStage("schedules");
     setConfirmedReservation(null);
@@ -275,6 +321,10 @@ export default function HomePage() {
     return parts.join(", ");
   })();
   const fare = calculateFare(booking);
+  const isRoundTrip = booking.tripMode === "round_trip";
+  const returnDirection =
+    booking.direction === "to_airport" ? "from_airport" : "to_airport";
+
   const scheduleEval = booking.shuttleTime
     ? evaluateSchedule(
         booking.airport,
@@ -284,6 +334,16 @@ export default function HomePage() {
       )
     : null;
 
+  const returnScheduleEval =
+    isRoundTrip && booking.returnShuttleTime
+      ? evaluateSchedule(
+          booking.airport,
+          returnDirection,
+          booking.returnShuttleTime,
+          booking.returnFlightTime
+        )
+      : null;
+
   const canSubmit = Boolean(
     booking.firstName.trim() &&
       booking.lastName.trim() &&
@@ -292,7 +352,13 @@ export default function HomePage() {
       booking.airline &&
       booking.flightNumber.trim() &&
       booking.flightTime &&
-      booking.shuttleTime
+      booking.shuttleTime &&
+      (!isRoundTrip ||
+        (booking.returnDate &&
+          booking.returnAirline &&
+          booking.returnFlightNumber.trim() &&
+          booking.returnFlightTime &&
+          booking.returnShuttleTime))
   );
 
   function handlePrimarySummaryAction() {
@@ -314,7 +380,8 @@ export default function HomePage() {
     const saved = addReservation(
       booking,
       scheduleEval?.estimatedArrival || "",
-      fare.totalUsd
+      fare.totalUsd,
+      isRoundTrip ? returnScheduleEval?.estimatedArrival : undefined
     );
     if (saved) {
       setConfirmedReservation(saved);
@@ -349,7 +416,7 @@ export default function HomePage() {
           onSubmit={handleSearchSubmit}
           className="rounded-2xl border border-border bg-surface p-4 shadow-lg sm:p-6"
         >
-          {/* Top Bar inside Widget: Prominent Service Mode Buttons (No Prices) */}
+          {/* Top Bar inside Widget: Service Mode (No Prices) + Airline-style Solo ida / Redondo */}
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
             <div
               role="group"
@@ -386,23 +453,66 @@ export default function HomePage() {
                 <span>Traslado Privado</span>
               </button>
             </div>
-          </div>
 
-          {/* Vehicle Type Picker inside Search Bar when Private is chosen (No Prices before search) */}
-          {booking.serviceType === "private" && (
-            <div className="mb-4 border-b border-border pb-4">
-              <VehicleSelector
-                airport={booking.airport}
-                selected={booking.vehicleType}
-                totalPassengers={totalPassengers}
-                luggage={booking.luggage}
-                showPrice={false}
-                onChange={(vehicleType: VehicleType) =>
-                  setBooking((prev) => ({ ...prev, vehicleType }))
-                }
-              />
+            {/* Airline-style Solo ida / Redondo toggle */}
+            <div
+              role="radiogroup"
+              aria-label="Tipo de viaje"
+              className="inline-flex rounded-xl border border-border bg-canvas p-1 text-xs font-semibold"
+            >
+              {(
+                [
+                  { id: "one_way", label: "Solo ida", icon: ArrowRight },
+                  {
+                    id: "round_trip",
+                    label: "Redondo",
+                    icon: ArrowLeftRight,
+                  },
+                ] as {
+                  id: TripMode;
+                  label: string;
+                  icon: React.ComponentType<{ className?: string }>;
+                }[]
+              ).map((option) => {
+                const Icon = option.icon;
+                const active = booking.tripMode === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setSearchError("");
+                      setBooking((prev) => {
+                        const retDir =
+                          prev.direction === "to_airport"
+                            ? "from_airport"
+                            : "to_airport";
+                        return {
+                          ...prev,
+                          tripMode: option.id,
+                          returnShuttleTime: computeLegShuttle(
+                            prev.airport,
+                            retDir,
+                            prev.returnFlightTime
+                          ),
+                        };
+                      });
+                    }}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 transition-colors duration-150 ${
+                      active
+                        ? "bg-brand text-white"
+                        : "text-ink-secondary hover:bg-surface hover:text-ink"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{option.label}</span>
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
 
           {/* Search Inputs Row with Free-Text Autocomplete + Passengers next to Search */}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
@@ -589,6 +699,57 @@ export default function HomePage() {
             </button>
           </div>
 
+          {/* Return Leg Strip when Roundtrip is active */}
+          {isRoundTrip && (
+            <div className="mt-3 grid grid-cols-1 gap-3 border-t border-border pt-3 lg:grid-cols-12">
+              <div className="flex items-center gap-3 rounded-xl border border-brand/20 bg-brand-tint/50 px-3.5 py-2.5 lg:col-span-4">
+                <ArrowLeftRight className="h-4 w-4 shrink-0 text-brand" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold text-brand">
+                    Trayecto de regreso
+                  </p>
+                  <p className="truncate text-sm font-semibold text-ink">
+                    {destinationText || "Aeropuerto"} →{" "}
+                    {originText || "San Miguel de Allende"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4">
+                <DatePicker
+                  label="Fecha de regreso"
+                  value={booking.returnDate}
+                  onChange={(iso) => {
+                    setSearchError("");
+                    setBooking({ ...booking, returnDate: iso });
+                  }}
+                />
+              </div>
+
+              <div className="lg:col-span-4">
+                <TimePicker
+                  label={
+                    returnDirection === "to_airport"
+                      ? "Salida de vuelo (regreso)"
+                      : "Llegada de vuelo (regreso)"
+                  }
+                  value={booking.returnFlightTime}
+                  onChange={(time) =>
+                    setBooking((prev) => ({
+                      ...prev,
+                      returnFlightTime: time,
+                      returnShuttleTime: computeLegShuttle(
+                        prev.airport,
+                        returnDirection,
+                        time
+                      ),
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          )}
+
           {searchError && (
             <p
               role="alert"
@@ -659,19 +820,47 @@ export default function HomePage() {
                 </dd>
               </div>
               <div className="flex justify-between">
-                <dt className="text-ink-muted">Fecha y horario</dt>
+                <dt className="text-ink-muted">
+                  {confirmedReservation.tripMode === "round_trip"
+                    ? "Ida"
+                    : "Fecha y horario"}
+                </dt>
                 <dd className="font-semibold text-ink tabular-nums">
                   {confirmedReservation.travelDate} ·{" "}
                   {confirmedReservation.shuttleTime} (llegas{" "}
                   {confirmedReservation.estimatedArrival})
                 </dd>
               </div>
+              {confirmedReservation.tripMode === "round_trip" && (
+                <div className="flex justify-between">
+                  <dt className="text-ink-muted">Regreso</dt>
+                  <dd className="font-semibold text-ink tabular-nums">
+                    {confirmedReservation.returnDate} ·{" "}
+                    {confirmedReservation.returnShuttleTime} (llegas{" "}
+                    {confirmedReservation.returnEstimatedArrival || "—"})
+                  </dd>
+                </div>
+              )}
               <div className="flex justify-between">
-                <dt className="text-ink-muted">Vuelo</dt>
-                <dd className="font-semibold text-ink">
-                  {confirmedReservation.airline} #
-                  {confirmedReservation.flightNumber} (
-                  {confirmedReservation.flightTime})
+                <dt className="text-ink-muted">
+                  {confirmedReservation.tripMode === "round_trip"
+                    ? "Vuelos"
+                    : "Vuelo"}
+                </dt>
+                <dd className="text-right font-semibold text-ink">
+                  <div>
+                    {confirmedReservation.airline} #
+                    {confirmedReservation.flightNumber} (
+                    {confirmedReservation.flightTime})
+                  </div>
+                  {confirmedReservation.tripMode === "round_trip" &&
+                    confirmedReservation.returnFlightNumber && (
+                      <div className="mt-0.5 text-xs text-ink-secondary">
+                        Regreso: {confirmedReservation.returnAirline} #
+                        {confirmedReservation.returnFlightNumber} (
+                        {confirmedReservation.returnFlightTime})
+                      </div>
+                    )}
                 </dd>
               </div>
               <div className="flex justify-between">
@@ -777,6 +966,8 @@ export default function HomePage() {
 
                     <SchedulePicker
                       booking={booking}
+                      leg="outbound"
+                      hideProceed={isRoundTrip}
                       onSelectOption={(slot, serviceType: ServiceType) =>
                         setBooking((prev) => ({
                           ...prev,
@@ -786,6 +977,23 @@ export default function HomePage() {
                       }
                       onProceed={goToCheckout}
                     />
+
+                    {isRoundTrip && (
+                      <div className="border-t border-border pt-6">
+                        <SchedulePicker
+                          booking={booking}
+                          leg="return"
+                          onSelectOption={(slot, serviceType: ServiceType) =>
+                            setBooking((prev) => ({
+                              ...prev,
+                              returnShuttleTime: slot,
+                              serviceType,
+                            }))
+                          }
+                          onProceed={goToCheckout}
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-6">
@@ -876,7 +1084,7 @@ export default function HomePage() {
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
                           <label className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                            Aerolínea *
+                            {isRoundTrip ? "Aerolínea (Ida) *" : "Aerolínea *"}
                           </label>
                           <select
                             value={booking.airline}
@@ -899,7 +1107,9 @@ export default function HomePage() {
 
                         <div>
                           <label className="mb-1.5 block text-xs font-semibold text-ink-secondary">
-                            Número de vuelo *
+                            {isRoundTrip
+                              ? "Número de vuelo (Ida) *"
+                              : "Número de vuelo *"}
                           </label>
                           <input
                             type="text"
@@ -915,6 +1125,52 @@ export default function HomePage() {
                           />
                         </div>
                       </div>
+
+                      {isRoundTrip && (
+                        <div className="grid grid-cols-1 gap-4 rounded-xl border border-border bg-canvas p-4 sm:grid-cols-2">
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                              Aerolínea (Regreso) *
+                            </label>
+                            <select
+                              value={booking.returnAirline}
+                              onChange={(e) =>
+                                setBooking({
+                                  ...booking,
+                                  returnAirline: e.target.value,
+                                })
+                              }
+                              className="ui-field"
+                            >
+                              <option value="">Selecciona aerolínea</option>
+                              {AIRLINES.map((a) => (
+                                <option key={a} value={a}>
+                                  {a}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-ink-secondary">
+                              Número de vuelo (Regreso) *
+                            </label>
+                            <input
+                              type="text"
+                              value={booking.returnFlightNumber}
+                              onChange={(e) =>
+                                setBooking({
+                                  ...booking,
+                                  returnFlightNumber:
+                                    e.target.value.toUpperCase(),
+                                })
+                              }
+                              placeholder="Ej. AM 405"
+                              className="ui-field uppercase"
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                         <div>

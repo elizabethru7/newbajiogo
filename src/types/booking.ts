@@ -2,6 +2,8 @@ export type AirportCode = "BJX" | "QRO" | "MEX" | "GDL";
 
 export type TripDirection = "to_airport" | "from_airport";
 
+export type TripMode = "one_way" | "round_trip";
+
 export type ServiceType = "shared" | "private";
 
 export type VehicleType = "sedan" | "suv" | "van";
@@ -45,6 +47,7 @@ export interface AirportConfig {
 }
 
 export interface BookingState {
+  tripMode: TripMode;
   direction: TripDirection;
   airport: AirportCode;
   serviceType: ServiceType;
@@ -61,6 +64,12 @@ export interface BookingState {
   flightNumber: string;
   flightTime: string; // HH:MM
   shuttleTime: string; // HH:MM
+  // Return leg (used when tripMode === "round_trip")
+  returnDate: string;
+  returnAirline: string;
+  returnFlightNumber: string;
+  returnFlightTime: string; // HH:MM
+  returnShuttleTime: string; // HH:MM
   paymentMethod: PaymentMethod;
   pickupAddress: string;
 }
@@ -70,6 +79,7 @@ export interface SavedReservation extends BookingState {
   code: string;
   userEmail: string;
   estimatedArrival: string;
+  returnEstimatedArrival?: string;
   totalUsd: number;
   status: "confirmed" | "cancelled";
   createdAt: string;

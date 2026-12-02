@@ -26,12 +26,16 @@ import { BookingState, ServiceType } from "@/types/booking";
 
 interface SchedulePickerProps {
   booking: BookingState;
+  leg?: "outbound" | "return";
+  hideProceed?: boolean;
   onSelectOption: (slot: string, serviceType: ServiceType) => void;
   onProceed: () => void;
 }
 
 export function SchedulePicker({
   booking,
+  leg = "outbound",
+  hideProceed = false,
   onSelectOption,
   onProceed,
 }: SchedulePickerProps) {
@@ -41,22 +45,59 @@ export function SchedulePicker({
   >("all");
 
   const config = AIRPORTS[booking.airport];
+  const isReturn = leg === "return";
+  const legDirection = isReturn
+    ? booking.direction === "to_airport"
+      ? "from_airport"
+      : "to_airport"
+    : booking.direction;
+  const legFlightTime = isReturn
+    ? booking.returnFlightTime || "12:00"
+    : booking.flightTime || "12:00";
+  const legShuttleTime = isReturn
+    ? booking.returnShuttleTime
+    : booking.shuttleTime;
+  const legDate = isReturn ? booking.returnDate : booking.travelDate;
+
+  // Show single-leg fare per card when roundtrip (summary shows combined total)
+  const singleLegBase = { ...booking, tripMode: "one_way" as const };
   const sharedFare = config.supportsShared
-    ? calculateFare({ ...booking, serviceType: "shared" })
+    ? calculateFare({ ...singleLegBase, serviceType: "shared" })
     : null;
-  const privateFare = calculateFare({ ...booking, serviceType: "private" });
+  const privateFare = calculateFare({
+    ...singleLegBase,
+    serviceType: "private",
+  });
+  const priceSuffix =
+    booking.tripMode === "round_trip" ? "USD / trayecto" : "USD";
+
+  const legBadge =
+    booking.tripMode === "round_trip" ? (
+      <div className="flex items-center gap-2">
+        <span className="rounded-md bg-brand px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+          {isReturn ? "Regreso" : "Ida"}
+        </span>
+        {legDate && (
+          <span className="text-xs font-semibold text-ink-secondary tabular-nums">
+            {legDate}
+          </span>
+        )}
+      </div>
+    ) : null;
 
   // ==========================================================
   // CASE B: FROM AIRPORT -> SAN MIGUEL (KEEPS EXACT TYPED TIME)
   // ==========================================================
-  if (booking.direction === "from_airport") {
-    const exactTime = booking.flightTime || "12:00";
+  if (legDirection === "from_airport") {
+    const exactTime = legFlightTime;
     const arrivalSma = minutesToTime(
       timeToMinutes(exactTime) + config.durationMinutes
     );
 
     return (
       <div className="space-y-4">
+        {legBadge}
+
         <div className="rounded-2xl border border-brand/25 bg-brand-tint p-5">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand text-white">
@@ -123,7 +164,7 @@ export function SchedulePicker({
                 <button
                   type="button"
                   onClick={() => onSelectOption(exactTime, "shared")}
-                  className={`flex min-w-[148px] flex-col justify-between rounded-xl border px-4 py-3 text-left transition-colors duration-150 ${
+                  className={`flex min-w-[152px] flex-col justify-between rounded-xl border px-4 py-3 text-left transition-colors duration-150 ${
                     booking.serviceType === "shared"
                       ? "border-brand bg-brand text-white"
                       : "border-border bg-surface text-ink hover:border-brand hover:bg-brand-tint"
@@ -141,13 +182,13 @@ export function SchedulePicker({
                   <p className="mt-2 text-xl font-bold tabular-nums">
                     ${sharedFare.totalUsd}{" "}
                     <span
-                      className={`text-xs font-medium ${
+                      className={`text-[11px] font-medium ${
                         booking.serviceType === "shared"
                           ? "text-white/75"
                           : "text-ink-muted"
                       }`}
                     >
-                      USD
+                      {priceSuffix}
                     </span>
                   </p>
                 </button>
@@ -156,7 +197,7 @@ export function SchedulePicker({
               <button
                 type="button"
                 onClick={() => onSelectOption(exactTime, "private")}
-                className={`flex min-w-[148px] flex-col justify-between rounded-xl border px-4 py-3 text-left transition-colors duration-150 ${
+                className={`flex min-w-[152px] flex-col justify-between rounded-xl border px-4 py-3 text-left transition-colors duration-150 ${
                   booking.serviceType === "private" || !config.supportsShared
                     ? "border-brand bg-brand text-white"
                     : "border-border bg-surface text-ink hover:border-brand hover:bg-brand-tint"
@@ -173,14 +214,14 @@ export function SchedulePicker({
                 <p className="mt-2 text-xl font-bold tabular-nums">
                   ${privateFare.totalUsd}{" "}
                   <span
-                    className={`text-xs font-medium ${
+                    className={`text-[11px] font-medium ${
                       booking.serviceType === "private" ||
                       !config.supportsShared
                         ? "text-white/75"
                         : "text-ink-muted"
                     }`}
                   >
-                    USD
+                    {priceSuffix}
                   </span>
                 </p>
               </button>
@@ -192,14 +233,16 @@ export function SchedulePicker({
               <CheckCircle2 className="h-4 w-4" />
               Monitoreo de vuelo incluido sin costo adicional
             </span>
-            <button
-              type="button"
-              onClick={onProceed}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand px-5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover active:bg-brand-active"
-            >
-              <span>Continuar</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
+            {!hideProceed && (
+              <button
+                type="button"
+                onClick={onProceed}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand px-5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover active:bg-brand-active"
+              >
+                <span>Continuar</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </article>
       </div>
@@ -209,16 +252,16 @@ export function SchedulePicker({
   // ==========================================================
   // CASE A: SAN MIGUEL -> AIRPORT (RECOMMENDED HIGHLIGHTED + 1 BEFORE + 1 AFTER)
   // ==========================================================
-  const evaluation = booking.shuttleTime
+  const evaluation = legShuttleTime
     ? evaluateSchedule(
         booking.airport,
-        booking.direction,
-        booking.shuttleTime,
-        booking.flightTime
+        legDirection,
+        legShuttleTime,
+        legFlightTime
       )
     : null;
   const requiredHours = config.requiredBufferMinutes / 60;
-  const bestSlot = getBestShuttleSlot(booking.airport, booking.flightTime);
+  const bestSlot = getBestShuttleSlot(booking.airport, legFlightTime);
 
   const allEvaluatedSlots = config.scheduleSlots.map((slot, index) => ({
     slot,
@@ -226,16 +269,13 @@ export function SchedulePicker({
     arrival: minutesToTime(timeToMinutes(slot) + config.durationMinutes),
     evalData: evaluateSchedule(
       booking.airport,
-      booking.direction,
+      legDirection,
       slot,
-      booking.flightTime
+      legFlightTime
     ),
   }));
 
-  // Anchor index for the focused 3-slot window: [previous, recommended, next]
-  const bestIdx = bestSlot
-    ? config.scheduleSlots.indexOf(bestSlot)
-    : 0;
+  const bestIdx = bestSlot ? config.scheduleSlots.indexOf(bestSlot) : 0;
   const windowStart = Math.max(0, bestIdx - 1);
   const windowEnd = Math.min(config.scheduleSlots.length - 1, bestIdx + 1);
 
@@ -255,14 +295,15 @@ export function SchedulePicker({
 
   return (
     <div className="space-y-4">
-      {/* Warning when flight is too early for any shared slot */}
+      {legBadge}
+
       {!bestSlot && (
         <div className="flex flex-col gap-3 rounded-xl border border-warn-border bg-warn-bg p-4 text-warn sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
             <div>
               <p className="text-sm font-semibold">
-                Tu vuelo ({booking.flightTime}) es muy temprano para las salidas
+                Tu vuelo ({legFlightTime}) es muy temprano para las salidas
                 compartidas
               </p>
               <p className="mt-0.5 text-xs">
@@ -275,7 +316,6 @@ export function SchedulePicker({
         </div>
       )}
 
-      {/* Contextual Alert if user selects a tight or risky slot */}
       {evaluation &&
         (evaluation.level === "warning" || evaluation.level === "critical") && (
           <div
@@ -300,7 +340,7 @@ export function SchedulePicker({
               </div>
             </div>
             {evaluation.recommendedSlot &&
-              evaluation.recommendedSlot !== booking.shuttleTime && (
+              evaluation.recommendedSlot !== legShuttleTime && (
                 <button
                   type="button"
                   onClick={() =>
@@ -364,7 +404,7 @@ export function SchedulePicker({
       {/* Focused Schedule Cards: Previous, Highlighted Recommended, Next */}
       <div className="space-y-3">
         {visibleSlots.map(({ slot, index, arrival, evalData }) => {
-          const isSlotSelected = booking.shuttleTime === slot;
+          const isSlotSelected = legShuttleTime === slot;
           const isRecommended = slot === bestSlot;
           const positionTag =
             !showAllSlots && bestSlot
@@ -386,12 +426,11 @@ export function SchedulePicker({
                     : "border-border bg-surface hover:border-border-hover"
               }`}
             >
-              {/* Solid Highlight Ribbon for Recommended Option */}
               {isRecommended && (
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-brand px-4 py-2 text-xs font-semibold text-white sm:px-5">
                   <span className="inline-flex items-center gap-1.5">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Recomendado para tu vuelo de las {booking.flightTime}
+                    Recomendado para tu vuelo de las {legFlightTime}
                   </span>
                   <span className="text-[11px] font-medium text-white/80">
                     Mejor margen ({requiredHours} h mínimo en {config.code})
@@ -407,7 +446,6 @@ export function SchedulePicker({
                 )}
 
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                  {/* Left: Times & Status */}
                   <div className="flex flex-1 flex-col gap-3">
                     <div className="flex items-center gap-4 sm:gap-6">
                       <div>
@@ -448,7 +486,6 @@ export function SchedulePicker({
                       </div>
                     </div>
 
-                    {/* Status Feedback */}
                     <div className="flex flex-wrap items-center gap-2">
                       {evalData.level === "optimal" && (
                         <span className="inline-flex items-center gap-1.5 rounded-md border border-success-border bg-success-bg px-2.5 py-0.5 text-[11px] font-semibold text-success">
@@ -473,13 +510,13 @@ export function SchedulePicker({
                     </div>
                   </div>
 
-                  {/* Right: All Service Options (Shared & Private) */}
+                  {/* Right: Shared & Private Options */}
                   <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-stretch lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
                     {showShared && sharedFare && (
                       <button
                         type="button"
                         onClick={() => onSelectOption(slot, "shared")}
-                        className={`flex min-w-[142px] flex-col justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150 ${
+                        className={`flex min-w-[148px] flex-col justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150 ${
                           isSlotSelected && booking.serviceType === "shared"
                             ? "border-brand bg-brand text-white"
                             : "border-border bg-surface text-ink hover:border-brand hover:bg-brand-tint"
@@ -498,13 +535,13 @@ export function SchedulePicker({
                         <p className="mt-1.5 text-lg font-bold tabular-nums">
                           ${sharedFare.totalUsd}{" "}
                           <span
-                            className={`text-[11px] font-medium ${
+                            className={`text-[10px] font-medium ${
                               isSlotSelected && booking.serviceType === "shared"
                                 ? "text-white/75"
                                 : "text-ink-muted"
                             }`}
                           >
-                            USD
+                            {priceSuffix}
                           </span>
                         </p>
                       </button>
@@ -514,7 +551,7 @@ export function SchedulePicker({
                       <button
                         type="button"
                         onClick={() => onSelectOption(slot, "private")}
-                        className={`flex min-w-[142px] flex-col justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150 ${
+                        className={`flex min-w-[148px] flex-col justify-between rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150 ${
                           isSlotSelected &&
                           (booking.serviceType === "private" ||
                             !config.supportsShared)
@@ -536,7 +573,7 @@ export function SchedulePicker({
                         <p className="mt-1.5 text-lg font-bold tabular-nums">
                           ${privateFare.totalUsd}{" "}
                           <span
-                            className={`text-[11px] font-medium ${
+                            className={`text-[10px] font-medium ${
                               isSlotSelected &&
                               (booking.serviceType === "private" ||
                                 !config.supportsShared)
@@ -544,7 +581,7 @@ export function SchedulePicker({
                                 : "text-ink-muted"
                             }`}
                           >
-                            USD
+                            {priceSuffix}
                           </span>
                         </p>
                       </button>
@@ -563,14 +600,16 @@ export function SchedulePicker({
                           : "Shuttle Compartido"}
                       </strong>
                     </span>
-                    <button
-                      type="button"
-                      onClick={onProceed}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover active:bg-brand-active"
-                    >
-                      <span>Continuar</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+                    {!hideProceed && (
+                      <button
+                        type="button"
+                        onClick={onProceed}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white transition-colors duration-150 hover:bg-brand-hover active:bg-brand-active"
+                      >
+                        <span>Continuar</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -579,7 +618,6 @@ export function SchedulePicker({
         })}
       </div>
 
-      {/* Subtle expand/collapse toggle for the rest of the day */}
       {(hasMoreSlots || showAllSlots) && (
         <div className="pt-1 text-center">
           <button

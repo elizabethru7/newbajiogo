@@ -572,25 +572,28 @@ export interface FareBreakdown {
 export function calculateFare(booking: BookingState): FareBreakdown {
   const airport = AIRPORTS[booking.airport];
   const payingPassengers = Math.max(1, booking.adults + booking.minors);
-  const luggageExtraUsd = booking.luggage.oversized * 15;
+  const legMultiplier = booking.tripMode === "round_trip" ? 2 : 1;
+  const tripSuffix = booking.tripMode === "round_trip" ? " · Ida y vuelta" : "";
+  const luggageExtraUsd = booking.luggage.oversized * 15 * legMultiplier;
 
   if (booking.serviceType === "private" || !airport.supportsShared) {
     const vehicle = getVehicleOption(booking.vehicleType);
-    const baseUsd = airport.privatePriceUsd + vehicle.surchargeUsd;
+    const singleLegUsd = airport.privatePriceUsd + vehicle.surchargeUsd;
+    const baseUsd = singleLegUsd * legMultiplier;
     return {
       baseUsd,
       luggageExtraUsd,
       totalUsd: baseUsd + luggageExtraUsd,
-      note: `Vehículo privado · ${vehicle.label} (hasta ${vehicle.maxPassengers} pasajeros)`,
+      note: `Vehículo privado · ${vehicle.label} (hasta ${vehicle.maxPassengers} pax)${tripSuffix}`,
     };
   }
 
   const billableSeats = Math.max(payingPassengers, airport.sharedMinPassengers);
-  const baseUsd = billableSeats * airport.sharedPriceUsd;
+  const baseUsd = billableSeats * airport.sharedPriceUsd * legMultiplier;
   const note =
     booking.airport === "MEX" && payingPassengers < 2
-      ? `Ruta compartida MEX requiere mínimo 2 asientos ($${airport.sharedPriceUsd} USD c/u)`
-      : `${payingPassengers} ${payingPassengers === 1 ? "pasajero" : "pasajeros"} × $${airport.sharedPriceUsd} USD`;
+      ? `Ruta compartida MEX requiere mínimo 2 asientos ($${airport.sharedPriceUsd} USD c/u)${tripSuffix}`
+      : `${payingPassengers} ${payingPassengers === 1 ? "pasajero" : "pasajeros"} × $${airport.sharedPriceUsd} USD${tripSuffix}`;
 
   return {
     baseUsd,

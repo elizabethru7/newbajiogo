@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  ArrowLeftRight,
   ArrowRight,
   Banknote,
   Calendar,
@@ -344,6 +345,11 @@ export default function ProfilePage() {
                                 ? `Privado · ${getVehicleOption(res.vehicleType).label}`
                                 : "Shuttle Compartido"}
                             </span>
+                            {res.tripMode === "round_trip" && (
+                              <span className="rounded-md border border-brand/25 bg-surface px-2 py-0.5 text-[11px] font-semibold text-brand">
+                                Redondo
+                              </span>
+                            )}
                           </div>
 
                           <p className="text-lg font-bold text-ink tabular-nums">
@@ -358,19 +364,39 @@ export default function ProfilePage() {
                         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink">
                             <span>{fromLabel}</span>
-                            <ArrowRight className="h-4 w-4 text-brand" />
+                            {res.tripMode === "round_trip" ? (
+                              <ArrowLeftRight className="h-4 w-4 text-brand" />
+                            ) : (
+                              <ArrowRight className="h-4 w-4 text-brand" />
+                            )}
                             <span>{toLabel}</span>
                           </div>
 
-                          <div className="flex items-center gap-3 text-xs font-semibold text-ink tabular-nums">
-                            <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-                              <Calendar className="h-3.5 w-3.5 text-brand" />
-                              {res.travelDate}
-                            </span>
-                            <span className="inline-flex items-center gap-1.5">
-                              <Clock className="h-3.5 w-3.5 text-brand" />
-                              {res.shuttleTime} → {res.estimatedArrival}
-                            </span>
+                          <div className="flex flex-col gap-1 text-xs font-semibold text-ink tabular-nums sm:items-end">
+                            <div className="flex items-center gap-3">
+                              <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+                                <Calendar className="h-3.5 w-3.5 text-brand" />
+                                {res.tripMode === "round_trip" ? "Ida: " : ""}
+                                {res.travelDate}
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 text-brand" />
+                                {res.shuttleTime} → {res.estimatedArrival}
+                              </span>
+                            </div>
+                            {res.tripMode === "round_trip" && res.returnDate && (
+                              <div className="flex items-center gap-3">
+                                <span className="inline-flex items-center gap-1.5 text-ink-secondary">
+                                  <Calendar className="h-3.5 w-3.5 text-brand" />
+                                  Regreso: {res.returnDate}
+                                </span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Clock className="h-3.5 w-3.5 text-brand" />
+                                  {res.returnShuttleTime} →{" "}
+                                  {res.returnEstimatedArrival || "—"}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         </div>
 

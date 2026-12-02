@@ -50,7 +50,8 @@ interface AuthContextValue {
   addReservation: (
     booking: BookingState,
     estimatedArrival: string,
-    totalUsd: number
+    totalUsd: number,
+    returnEstimatedArrival?: string
   ) => SavedReservation | null;
   cancelReservation: (id: string) => void;
 }
@@ -231,7 +232,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     (
       booking: BookingState,
       estimatedArrival: string,
-      totalUsd: number
+      totalUsd: number,
+      returnEstimatedArrival?: string
     ): SavedReservation | null => {
       if (!user) return null;
       const code = `BG-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -241,6 +243,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         code,
         userEmail: user.email,
         estimatedArrival,
+        returnEstimatedArrival,
         totalUsd,
         status: "confirmed",
         createdAt: new Date().toISOString(),
